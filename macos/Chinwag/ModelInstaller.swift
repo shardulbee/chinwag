@@ -27,10 +27,10 @@ final class ModelInstaller: ObservableObject {
         start()
     }
 
-    /// Installs Parakeet, then the Cohere fallback while it is selected, rechecking after each model.
+    /// Installs both models advertised by the local API, rechecking after each model.
     private func installRequired() async {
         var installed: Set<String> = []
-        while let spec = ModelSpec.required.first(where: { !installed.contains($0.id) }) {
+        while let spec = ModelSpec.available.first(where: { !installed.contains($0.id) }) {
             guard await install(spec) else { return }
             installed.insert(spec.id)
         }

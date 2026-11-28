@@ -69,11 +69,11 @@ struct ModelSpec {
         sha256: "0ea56826d8bd5d74b7143a4a04e022dc1bb75452cfae49d98b6acb0c1d16a1fb",
         url: URL(string: "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/dfa4adebb64f3076b7b6b90b721275cc069cb421/cohere-transcribe-03-2026-Q4_K_M.gguf?download=true")!,
         language: "")
+    static let available: [ModelSpec] = [.parakeet, .cohere]
     static let settingKey = "transcriptionModel"
 
-    /// Model for dictation and the batch API. Live streaming always uses Parakeet.
+    /// GUI dictation preference. HTTP defaults independently to Parakeet.
     static var selected: ModelSpec { UserDefaults.standard.string(forKey: settingKey) == cohere.id ? cohere : parakeet }
-    static var required: [ModelSpec] { selected.id == parakeet.id ? [parakeet] : [parakeet, cohere] }
 }
 
 /// Drops spoken fillers and immediate word repeats while keeping the model's punctuation and casing.
@@ -138,8 +138,8 @@ final class TranscriptionEngine {
         ensureLoaded()
     }
 
-    /// Loads Parakeet, plus Cohere while it is selected, as soon as each verified model file exists.
-    func ensureLoaded() { ModelSpec.required.forEach(load) }
+    /// Both advertised local models load as their verified files become available.
+    func ensureLoaded() { ModelSpec.available.forEach(load) }
 
     private func load(_ spec: ModelSpec) {
         let paths: (URL, URL)? = lock.withLock {
@@ -182,13 +182,22 @@ final class TranscriptionEngine {
                 "pid": ProcessInfo.processInfo.processIdentifier, "queuedRequests": queued, "state": state]
     } }
 
-    func liveModels() -> [[String: Any]] { lock.withLock {
-        [["id": ModelSpec.parakeet.id, "state": stopped ? "error" : states[ModelSpec.parakeet.id] ?? "loading", "default": true]]
+    func catalog(liveOnly: Bool = false) -> [[String: Any]] { lock.withLock {
+        (liveOnly ? [ModelSpec.parakeet] : ModelSpec.available).map { spec in
+            ["id": spec.id, "name": spec.displayName,
+             "modes": spec.id == ModelSpec.parakeet.id ? ["live", "batch"] : ["batch"],
+             "state": stopped ? "error" : states[spec.id] ?? "loading",
+             "default": spec.id == ModelSpec.parakeet.id]
+        }
     } }
 
-    func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation,
+    func liveModels() -> [[String: Any]] { catalog(liveOnly: true) }
+
+    func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation, model: ModelSpec? = nil,
                     completion: @escaping (Result<TranscriptionResult, Error>) -> Void) {
-        let request = Request(input, cancellation, ModelSpec.selected, completion)
+        let spec = model ?? ModelSpec.selected
+        load(spec)
+        let request = Request(input, cancellation, spec, completion)
         let failure: TranscriptionFailure? = lock.withLock {
             guard !stopped, models[request.spec.id] != nil else {
                 return .init(status: 503, message: errors[request.spec.id] ?? "the transcription model is still loading")

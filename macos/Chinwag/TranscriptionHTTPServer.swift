@@ -122,13 +122,13 @@ final class TranscriptionHTTPServer {
             let method = String(words[0]), target = words[1].split(separator: "?", maxSplits: 1)
             let path = String(target[0])
             // Live endpoints serve browser clients such as Choux; the batch API stays non-browser only.
-            if !path.hasPrefix("/v1/live"), headers["origin"] != nil || headers["sec-fetch-site"] != nil {
+            if !path.hasPrefix("/v1/live") && path != "/v1/models", headers["origin"] != nil || headers["sec-fetch-site"] != nil {
                 throw HTTPError(403, "browser requests are not allowed")
             }
             if method == "GET", path == "/healthz" { sendJSON(fd, 200, engine.health()); return }
-            if method == "OPTIONS", path == "/v1/live/models" { send(fd, 204, "text/plain", Data(), csp: false, extra: Self.cors); return }
-            if method == "GET", path == "/v1/live/models" {
-                sendJSON(fd, 200, ["object": "list", "data": engine.liveModels()], extra: Self.cors); return
+            if method == "OPTIONS", path == "/v1/live/models" || path == "/v1/models" { send(fd, 204, "text/plain", Data(), csp: false, extra: Self.cors); return }
+            if method == "GET", path == "/v1/live/models" || path == "/v1/models" {
+                sendJSON(fd, 200, ["object": "list", "data": engine.catalog(liveOnly: path == "/v1/live/models")], extra: Self.cors); return
             }
             if method == "GET", path == "/v1/live" {
                 let model = URLComponents(string: "/?" + (target.count > 1 ? target[1] : ""))?
@@ -145,7 +145,13 @@ final class TranscriptionHTTPServer {
             }
             let body = try readBody(&reader, headers: headers)
             let upload = try parseMultipart(body, contentTypes: headers["content-type"] ?? [])
-            transcribe(upload, fd: fd)
+            let selectors = URLComponents(string: "/?" + (target.count > 1 ? target[1] : ""))?.queryItems?.filter { $0.name == "model" } ?? []
+            guard selectors.count <= 1 else { throw HTTPError(400, "duplicate model query") }
+            let id = selectors.first.map { $0.value ?? "" } ?? upload.model ?? ModelSpec.parakeet.id
+            guard let spec = ModelSpec.available.first(where: { $0.id == id || (id == "whisper-1" && $0.id == ModelSpec.parakeet.id) }) else {
+                throw HTTPError(400, "unknown batch model; see /v1/models")
+            }
+            transcribe(upload, model: spec, fd: fd)
         } catch let error as HTTPError { sendFailure(fd, error.status, error.message) }
         catch let error as POSIXError where error.code == .EAGAIN || error.code == .ETIMEDOUT {
             sendFailure(fd, 408, "request timed out")
@@ -194,11 +200,11 @@ final class TranscriptionHTTPServer {
         throw HTTPError(411, "request body length is required")
     }
 
-    private func transcribe(_ upload: Upload, fd: Int32) {
+    private func transcribe(_ upload: Upload, model: ModelSpec, fd: Int32) {
         let cancellation = TranscriptionCancellation(), semaphore = DispatchSemaphore(value: 0)
         var result: Result<TranscriptionResult, Error>?
         engine.transcribe(.init(contents: upload.data, filename: upload.filename,
-                                mimeType: upload.mimeType, language: upload.language), cancellation: cancellation) {
+                                mimeType: upload.mimeType, language: upload.language), cancellation: cancellation, model: model) {
             result = $0; semaphore.signal()
         }
         while semaphore.wait(timeout: .now() + .milliseconds(200)) == .timedOut {
@@ -316,7 +322,7 @@ final class TranscriptionHTTPServer {
         sendRaw(fd, frame)
     }
 
-    private struct Upload { let data: Data, filename: String, mimeType: String, language: String, responseFormat: String }
+    private struct Upload { let data: Data, filename: String, mimeType: String, language: String, responseFormat: String; let model: String? }
     private func validateMultipartContentType(_ contentTypes: [String]) throws {
         guard contentTypes.count == 1, contentTypes[0].lowercased().hasPrefix("multipart/form-data;") else {
             throw HTTPError(415, "request body must be multipart form data")
@@ -389,7 +395,8 @@ final class TranscriptionHTTPServer {
         let extensions = ["aac":"audio/aac", "caf":"audio/x-caf", "flac":"audio/flac", "m4a":"audio/mp4", "mp3":"audio/mpeg", "mp4":"audio/mp4", "mpeg":"audio/mpeg", "mpga":"audio/mpeg", "oga":"audio/ogg", "ogg":"audio/ogg", "opus":"audio/opus", "wav":"audio/wav", "webm":"audio/webm"]
         let mime = supported.contains(uploaded) ? uploaded : extensions[(file.1 as NSString).pathExtension.lowercased()]
         guard let mime else { throw HTTPError(400, "\(file.1) has an unsupported audio format") }
-        return Upload(data: file.0, filename: file.1, mimeType: mime, language: try one("language"), responseFormat: format)
+        return Upload(data: file.0, filename: file.1, mimeType: mime, language: try one("language"), responseFormat: format,
+                      model: fields["model"] == nil ? nil : try one("model"))
     }
 
     private func parameter(_ name: String, in value: String) -> String? {

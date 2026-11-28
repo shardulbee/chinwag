@@ -1,17 +1,23 @@
 import Foundation
 import Darwin
 
+struct ModelSpec {
+    let id: String
+    static let parakeet = ModelSpec(id: "parakeet-unified-en-0.6b")
+    static let cohere = ModelSpec(id: "cohere-transcribe-03-2026-Q4_K_M")
+    static let available = [parakeet, cohere]
+}
 struct TranscriptionInput { let contents: Data; let filename: String; let mimeType: String; let language: String }
 struct TranscriptionResult { let text: String; let audioSeconds: Double }
 struct TranscriptionFailure: LocalizedError { let status: Int; let message: String; var errorDescription: String? { message } }
 final class TranscriptionCancellation { func cancel() {} }
 final class TranscriptionEngine {
     private let lock = NSLock()
-    private var calls = 0
-    func health() -> [String: Any] { lock.withLock { ["state": "ready", "model": "test", "calls": calls] } }
-    func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation,
+    private var calls = 0, selected = ""
+    func health() -> [String: Any] { lock.withLock { ["state": "ready", "model": "test", "calls": calls, "selected": selected] } }
+    func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation, model: ModelSpec? = nil,
                     completion: @escaping (Result<TranscriptionResult, Error>) -> Void) {
-        lock.withLock { calls += 1 }
+        lock.withLock { calls += 1; selected = model?.id ?? "GUI" }
         #if HTTP_PBT
         let echo = try! JSONSerialization.data(withJSONObject: [
             "bytes": input.contents.base64EncodedString(), "filename": input.filename,
@@ -29,7 +35,7 @@ final class LiveSession {
     func cancel() {}
 }
 extension TranscriptionEngine {
-    func liveModels() -> [[String: Any]] { [["id": "test", "state": "ready", "default": true]] }
+    func catalog(liveOnly: Bool = false) -> [[String: Any]] { [["id": "test", "state": "ready", "default": true]] }
     func beginLive(model: String?) throws -> LiveSession { LiveSession() }
 }
 extension NSLock {
@@ -64,7 +70,7 @@ extension NSLock {
         close(fd); return String(data: result, encoding: .utf8)!
     }
     static func multipart(format: String = "json") -> Data {
-        Data(("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nignored\r\n" +
+        Data(("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n" +
               "--b\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\n\(format)\r\n" +
               "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: application/octet-stream\r\n\r\nx\r\n--b--\r\n").utf8)
     }
@@ -78,6 +84,12 @@ extension NSLock {
         let normal = Data("POST /v1/audio/transcriptions HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: \(body.count)\r\n\r\n".utf8) + body
         let response = request(normal)
         check(response.contains("200 OK") && response.contains("\"duration\":1.235") && response.contains("\"text\":\"hello\""), "multipart verbose_json")
+        for (query, form, expected) in [("", "whisper-1", ModelSpec.parakeet.id), ("", ModelSpec.cohere.id, ModelSpec.cohere.id), ("?model=\(ModelSpec.parakeet.id)", ModelSpec.cohere.id, ModelSpec.parakeet.id), ("?model=\(ModelSpec.cohere.id)", "whisper-1", ModelSpec.cohere.id)] {
+            let data = Data(String(decoding: body, as: UTF8.self).replacingOccurrences(of: "whisper-1", with: form).utf8)
+            let raw = Data("POST /v1/audio/transcriptions\(query) HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: \(data.count)\r\n\r\n".utf8) + data
+            check(request(raw).contains("200 OK"), "selected batch model accepted")
+            check(request(Data("GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n".utf8)).contains(expected), "resolved model forwarded to engine")
+        }
         let signedLength = Data(String(decoding: normal, as: UTF8.self).replacingOccurrences(of: "Content-Length: ", with: "Content-Length: +").utf8)
         check(request(signedLength).contains("400 Bad Request"), "signed content length rejected")
         for invalidBody in [
