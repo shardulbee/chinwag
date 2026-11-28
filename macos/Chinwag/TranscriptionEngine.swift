@@ -347,6 +347,15 @@ final class LiveSession {
 
     fileprivate init(engine: TranscriptionEngine, model: NativeModel) { self.engine = engine; self.model = model }
 
+    deinit {
+        guard !done else { return }
+        let engine = engine, stream = stream
+        engine.worker.async {
+            if let stream { stream.close(); engine.streams[ObjectIdentifier(stream)] = nil }
+            engine.endLive()
+        }
+    }
+
     /// Queues 16 kHz mono samples; `partial` receives the cleaned hypothesis on the inference queue.
     func feed(_ samples: [Float], partial: ((String) -> Void)? = nil) {
         guard !samples.isEmpty else { return }

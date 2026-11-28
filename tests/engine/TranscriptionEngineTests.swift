@@ -15,6 +15,7 @@ enum TranscriptionEngineTests {
         idleEngine.start(modelsDirectory: URL(fileURLWithPath: "/nonexistent"),
                          libraryURL: URL(fileURLWithPath: "/nonexistent"), idleSeconds: 0.05)
         let heldSession = try idleEngine.beginLive()
+        _ = try idleEngine.beginLive() // Abandoned sessions must also release the idle guard.
         Thread.sleep(forTimeInterval: 0.15)
         expect(idleEngine.health()["state"] as? String == "ready", "idle timer protects live session before first frame")
         heldSession.cancel()
