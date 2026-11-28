@@ -133,10 +133,35 @@ final class TranscriptionEngine {
         for spec in [ModelSpec.parakeet, .cohere] { models[spec.id] = model; states[spec.id] = "ready" }
     }
 
-    func start(modelsDirectory: URL, libraryURL: URL) {
-        lock.withLock { directory = modelsDirectory; self.libraryURL = libraryURL }
-        ensureLoaded()
+    private var idleSeconds: TimeInterval?
+    private var lastUse = Date()
+    private var liveSessions = 0
+    private var idleTimer: DispatchSourceTimer?
+
+    // Opt-in for the experimental headless host; GUI lifecycle is unchanged.
+    func start(modelsDirectory: URL, libraryURL: URL, idleSeconds: TimeInterval? = nil) {
+        lock.withLock { directory = modelsDirectory; self.libraryURL = libraryURL; self.idleSeconds = idleSeconds }
+        guard let idleSeconds else { ensureLoaded(); return }
+        let timer = DispatchSource.makeTimerSource(queue: worker)
+        timer.schedule(deadline: .now() + idleSeconds, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.withLock {
+                guard !self.stopped, self.requests.isEmpty, self.liveSessions == 0,
+                      !self.states.values.contains("loading"), Date().timeIntervalSince(self.lastUse) >= idleSeconds else { return }
+                self.models.values.forEach { $0.close() }
+                self.models = [:]; self.states = [:]
+            }
+        }
+        idleTimer = timer; timer.resume()
     }
+
+    private func touch() {
+        let lazy = lock.withLock { lastUse = Date(); return idleSeconds != nil }
+        if lazy { ensureLoaded() }
+    }
+
+    fileprivate func endLive() { lock.withLock { liveSessions -= 1; lastUse = Date() } }
 
     /// Loads Parakeet, plus Cohere while it is selected, as soon as each verified model file exists.
     func ensureLoaded() { ModelSpec.required.forEach(load) }
@@ -174,7 +199,7 @@ final class TranscriptionEngine {
 
     func health() -> [String: Any] { lock.withLock {
         let spec = ModelSpec.selected, model = models[spec.id]
-        var state = states[spec.id] ?? "loading"
+        var state = states[spec.id] ?? (idleSeconds == nil ? "loading" : "idle")
         if stopped { state = "error" } else if state == "ready" && running > 0 { state = "transcribing" }
         return ["backend": model?.backend ?? "Metal", "device": model?.device ?? "Apple GPU",
                 "error": (stopped ? "transcription engine shut down" : errors[spec.id]) ?? NSNull(),
@@ -183,11 +208,12 @@ final class TranscriptionEngine {
     } }
 
     func liveModels() -> [[String: Any]] { lock.withLock {
-        [["id": ModelSpec.parakeet.id, "state": stopped ? "error" : states[ModelSpec.parakeet.id] ?? "loading", "default": true]]
+        [["id": ModelSpec.parakeet.id, "state": stopped ? "error" : states[ModelSpec.parakeet.id] ?? (idleSeconds == nil ? "loading" : "idle"), "default": true]]
     } }
 
     func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation,
                     completion: @escaping (Result<TranscriptionResult, Error>) -> Void) {
+        touch()
         let request = Request(input, cancellation, ModelSpec.selected, completion)
         let failure: TranscriptionFailure? = lock.withLock {
             guard !stopped, models[request.spec.id] != nil else {
@@ -248,6 +274,7 @@ final class TranscriptionEngine {
 
     /// Starts a Parakeet stream session; its audio is queued with all other compute on the shared model.
     func beginLive(model requested: String? = nil) throws -> LiveSession {
+        touch()
         let id = requested ?? ModelSpec.parakeet.id
         let model: NativeModel = try lock.withLock {
             guard id == ModelSpec.parakeet.id else {
@@ -256,6 +283,7 @@ final class TranscriptionEngine {
             guard !stopped, let model = models[id] else {
                 throw TranscriptionFailure(status: 503, message: errors[id] ?? "the live model is still loading")
             }
+            liveSessions += 1
             return model
         }
         return LiveSession(engine: self, model: model)
@@ -279,7 +307,7 @@ final class TranscriptionEngine {
         var observer: UUID?
         lock.withLock {
             guard requests.removeValue(forKey: request.id) != nil else { return }
-            running -= 1
+            running -= 1; lastUse = Date()
             observer = request.observer
             completion = request.completion
         }
@@ -288,6 +316,7 @@ final class TranscriptionEngine {
     }
 
     func shutdown() {
+        idleTimer?.cancel(); idleTimer = nil
         let pending: [(Request, Bool, UUID?)] = lock.withLock {
             stopped = true
             let values = Array(requests.values)
@@ -356,6 +385,7 @@ final class LiveSession {
 
     private func close() {
         done = true
+        engine.endLive()
         if let stream { stream.close(); engine.streams[ObjectIdentifier(stream)] = nil }
     }
 }

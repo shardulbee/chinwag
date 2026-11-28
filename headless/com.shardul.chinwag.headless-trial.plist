@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.shardul.chinwag.headless-trial</string>
+<key>ProgramArguments</key><array><string>/Users/choux/inkling-trial/.venv/bin/python</string><string>/Users/choux/chinwag-phase2/headless/run.py</string></array>
+<key>EnvironmentVariables</key><dict>
+<key>DICTATION_MODELS</key><string>/Users/Shared/chinwag-phase2/models</string>
+<key>DICTATION_LIBRARY</key><string>/Users/choux/chinwag-phase2/artifacts/transcribe-native-macos-arm64-metal/libtranscribe.dylib</string>
+<key>DICTATION_PORT</key><string>3220</string>
+<key>INKLING_PORT</key><string>8001</string>
+</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>5</integer>
+<key>StandardOutPath</key><string>/Users/choux/chinwag-phase2/headless/service.log</string>
+<key>StandardErrorPath</key><string>/Users/choux/chinwag-phase2/headless/service.log</string>
+</dict></plist>

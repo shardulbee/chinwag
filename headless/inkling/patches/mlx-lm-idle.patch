@@ -1,0 +1,67 @@
+diff --git a/mlx_lm/server.py b/mlx_lm/server.py
+index d44a9a7..623363c 100644
+--- a/mlx_lm/server.py
++++ b/mlx_lm/server.py
+@@ -7,6 +7,7 @@ import hashlib
+ import io
+ import json
+ import logging
++import os
+ import pickle
+ import platform
+ import socket
+@@ -763,6 +764,7 @@ class ResponseGenerator:
+         return prompt, segments, segment_types, initial_state, None
+ 
+     def _is_batchable(self, args):
++        return False  # Single-model Turbogadget launcher: one generation owner.
+         return (
+             self.model_provider.is_batchable
+             and args.seed is None
+@@ -776,7 +778,7 @@ class ResponseGenerator:
+         generation_stream = mx.default_stream(mx.default_device())
+ 
+         # Load the default model if it is given
+-        self.model_provider.load_default()
++        last_used = None  # Load only when the first inference request arrives.
+ 
+         current_model = None
+         current_tokenizer = None
+@@ -807,6 +809,14 @@ class ResponseGenerator:
+                 )
+                 request = get_next_request(timeout=timeout)
+ 
++            if request is None and last_used is not None and time.monotonic() - last_used >= float(os.environ.get("INKLING_IDLE_SECONDS", "300")):
++                self.prompt_cache.trim_to(n_sequences=0)
++                self.model_provider.reset()
++                gc.collect()
++                mx.clear_cache()
++                last_used = None
++                logging.info("Idle model unloaded")
++
+             # We got a request
+             if request is not None:
+                 rqueue, request, args = request
+@@ -888,15 +898,18 @@ class ResponseGenerator:
+                 # serve batched
+                 elif batch_generator is None:
+                     try:
+-                        model, tokenizer = self.model_provider.load(
+-                            args.model.model, args.model.adapter, args.model.draft
+-                        )
++                        if args.model.model not in ("default_model", "mlx-community/Inkling-2-Mini-4bit") or args.model.adapter not in (None, "default_model") or args.model.draft not in (None, "default_model"):
++                            raise ValueError("Only the configured Inkling model is supported")
++                        self.model_provider.load(args.model.model, None, None)
+                     except Exception as e:
+                         rqueue.put(e)
+                         continue
+ 
+                     if not batchable:
+-                        self._serve_single((rqueue, request, args), generation_stream)
++                        try:
++                            self._serve_single((rqueue, request, args), generation_stream)
++                        finally:
++                            last_used = time.monotonic()
+                         continue
+ 
+                     current_model = args.model

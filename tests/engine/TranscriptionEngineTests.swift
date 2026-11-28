@@ -11,6 +11,17 @@ private func wait(_ semaphore: DispatchSemaphore, _ message: String, seconds: Do
 @main
 enum TranscriptionEngineTests {
     static func main() throws {
+        let idleEngine = TranscriptionEngine(model: NativeModel())
+        idleEngine.start(modelsDirectory: URL(fileURLWithPath: "/nonexistent"),
+                         libraryURL: URL(fileURLWithPath: "/nonexistent"), idleSeconds: 0.05)
+        let heldSession = try idleEngine.beginLive()
+        Thread.sleep(forTimeInterval: 0.15)
+        expect(idleEngine.health()["state"] as? String == "ready", "idle timer protects live session before first frame")
+        heldSession.cancel()
+        Thread.sleep(forTimeInterval: 1.2)
+        expect(idleEngine.health()["state"] as? String != "ready", "idle model unloads after live session closes")
+        idleEngine.shutdown()
+
         let timed = TranscriptionCancellation(timeout: 0.03)
         let timerFired = DispatchSemaphore(value: 0)
         timed.installAbort { timerFired.signal() }

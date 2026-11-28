@@ -1,0 +1,15 @@
+#!/bin/bash
+# Explicit action only: do not run until model download is authorized.
+set -euo pipefail
+: "${DICTATION_MODELS:?set a choux-writable directory}"
+mkdir -p "$DICTATION_MODELS"
+name=parakeet-unified-en-0.6b-Q8_0.gguf
+hash=4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795
+file="$DICTATION_MODELS/$name"
+if [[ ! -f "$file" ]]; then
+  curl --fail --location --proto '=https' --tlsv1.2 -o "$file.partial" "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/$name?download=true"
+  echo "$hash  $file.partial" | shasum -a 256 --check
+  mv "$file.partial" "$file"
+fi
+echo "$hash  $file" | shasum -a 256 --check
+printf '%s\n' "$hash" > "$file.sha256"

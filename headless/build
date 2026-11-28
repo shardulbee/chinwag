@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${NATIVE_DIR:?set NATIVE_DIR to the directory containing libtranscribe.dylib}"
+mkdir -p headless/bin
+xcrun clang -O2 -mmacosx-version-min=14.0 -c macos/Chinwag/Native/ChinwagNativeBridge.c -o headless/bin/bridge.o
+xcrun swiftc -O -parse-as-library -import-objc-header macos/Chinwag/Native/Chinwag-Bridging-Header.h -L "$NATIVE_DIR" -ltranscribe -Xlinker -rpath -Xlinker "$NATIVE_DIR" headless/bin/bridge.o macos/Chinwag/{AudioDecoder,NativeModel,TranscriptionEngine,TranscriptionHTTPServer}.swift headless/EngineHost.swift -o headless/bin/dictation-host
