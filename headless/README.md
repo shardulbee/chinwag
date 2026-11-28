@@ -16,7 +16,9 @@ optionally `DICTATION_PORT` and `INKLING_PORT`, and execute `headless/run.py`
 with Python containing the pinned prepared dependencies in `inkling/`. The Mac
 trial reuses `/Users/choux/inkling-trial/.venv/bin/python` **read-only** and its
 existing Hugging Face cache. `inkling/` is copied from maitre local-inference;
-its parser retains its MIT license. Do not run prepare.py against production.
+its parser retains its MIT license. Copied source revision:
+`16b178de019882877d80e60f39648e693400b13c` (only local change: configurable
+INKLING_PORT, default8001). Do not run prepare.py against production.
 
 Both model owners use 60s idle unload. Swift lazy-load requests return 503 while
 loading (retry after healthz becomes ready); health polls never load the model.
@@ -31,6 +33,9 @@ This VM's choux user-domain bootstrap failed with error 5; the plist has NOT bee
 validated as a working logged-out service. A boot daemon would require an admin
 installation with UserName choux, outside this non-admin SSH scope.
 
-Run existing `tests/engine/run.sh`, `tests/http/run.sh` and `headless/probe.py` on
-Mac. Real dictation comparison still requires choux-readable existing weights.
+Run existing `tests/engine/run.sh`, `tests/http/run.sh`, `headless/compare.py`,
+`headless/stress.py` and `headless/probe.py` on Mac. Authorized trial weights are
+verified under `/Users/choux/chinwag-phase2/models`. Comparison explicitly selects
+Parakeet: deployed production currently defaults live to Gemini, which this
+local-only service intentionally does not implement.
 No production swap is authorized by this branch.
