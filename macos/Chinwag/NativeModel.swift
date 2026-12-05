@@ -107,9 +107,19 @@ final class NativeStream {
         var run = transcribe_run_params()
         transcribe_run_params_init(&run)
         run.timestamps = TRANSCRIBE_TIMESTAMPS_NONE
-        status = language.withCString { value in
-            run.language = value
-            return transcribe_stream_begin(created, &run, nil)
+        // Parakeet Unified's (left, chunk, right) = 5.6 s / 0.56 s / 0.56 s: first words after 1.12 s and updates
+        // every 0.56 s instead of the 2.08 s / 1.04 s default, at the same published WER (1.40% vs 1.44%).
+        var buffered = transcribe_parakeet_buffered_stream_ext()
+        transcribe_parakeet_buffered_stream_ext_init(&buffered)
+        (buffered.left_ms, buffered.chunk_ms, buffered.right_ms) = (5600, 560, 560)
+        var stream = transcribe_stream_params()
+        transcribe_stream_params_init(&stream)
+        status = withUnsafePointer(to: &buffered.ext) { ext in
+            if transcribe_model_accepts_ext_kind(model, TRANSCRIBE_EXT_SLOT_STREAM, TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM) { stream.family = ext }
+            return language.withCString { value in
+                run.language = value
+                return transcribe_stream_begin(created, &run, &stream)
+            }
         }
         guard status == TRANSCRIBE_OK else {
             transcribe_session_free(created)
