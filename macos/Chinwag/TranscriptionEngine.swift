@@ -70,10 +70,6 @@ struct ModelSpec {
         url: URL(string: "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/dfa4adebb64f3076b7b6b90b721275cc069cb421/cohere-transcribe-03-2026-Q4_K_M.gguf?download=true")!,
         language: "")
     static let available: [ModelSpec] = [.parakeet, .cohere]
-    static let settingKey = "transcriptionModel"
-
-    /// GUI dictation preference. HTTP defaults independently to Parakeet.
-    static var selected: ModelSpec { UserDefaults.standard.string(forKey: settingKey) == cohere.id ? cohere : parakeet }
 }
 
 /// Drops spoken fillers and immediate word repeats while keeping the model's punctuation and casing.
@@ -173,7 +169,7 @@ final class TranscriptionEngine {
     }
 
     func health() -> [String: Any] { lock.withLock {
-        let spec = ModelSpec.selected, model = models[spec.id]
+        let spec = ModelSpec.parakeet, model = models[spec.id]
         var state = states[spec.id] ?? "loading"
         if stopped { state = "error" } else if state == "ready" && running > 0 { state = "transcribing" }
         return ["backend": model?.backend ?? "Metal", "device": model?.device ?? "Apple GPU",
@@ -195,7 +191,7 @@ final class TranscriptionEngine {
 
     func transcribe(_ input: TranscriptionInput, cancellation: TranscriptionCancellation, model: ModelSpec? = nil,
                     completion: @escaping (Result<TranscriptionResult, Error>) -> Void) {
-        let spec = model ?? ModelSpec.selected
+        let spec = model ?? ModelSpec.parakeet
         load(spec)
         let request = Request(input, cancellation, spec, completion)
         let failure: TranscriptionFailure? = lock.withLock {

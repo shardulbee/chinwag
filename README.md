@@ -1,10 +1,7 @@
-<p align="center">
-  <img src="macos/Chinwag/Assets/ChinwagIcon.png" alt="Chinwag singing bird icon" width="180">
-</p>
-
 # Chinwag
 
-Local push-to-talk dictation for macOS, powered by Parakeet Unified streaming on Apple Metal.
+Local speech-to-text for macOS: Parakeet Unified (live and batch) and Cohere Transcribe (batch) on Apple Metal,
+served on `127.0.0.1:3212` by a background service. No menu bar, no microphone, no UI.
 
 ## Install
 
@@ -14,20 +11,18 @@ Requires Apple silicon, macOS 14+, and Xcode command-line tools.
 scripts/service install
 ```
 
-First launch downloads a 0.73 GB model. Grant Microphone and Accessibility access in Settings.
-
-Optional: pass `--sign "Apple Development: Your Name (TEAMID)"` to preserve permissions across rebuilds.
-
-## Use
-
-Hold **Option-Space**, speak, then release to paste. Parakeet transcribes while you speak; Settings can switch dictation and batch to the Cohere fallback (1.56 GB download). If focus changed, the text stays on the clipboard. Audio stays on your Mac.
+This builds `dist/chinwag`, installs it to `~/.local/share/chinwag/service`, and runs it as the LaunchAgent
+`com.shardul.chinwag.service`: it starts at login and restarts if it exits. Models live in
+`~/.local/share/chinwag/models`; missing ones download on start (0.73 GB and 1.56 GB), and files already there
+are kept. The install stops the old menu-bar app, checks the service (both models ready, a batch and a live
+transcription), and only then removes the app; if the check fails it restores the app. Logs go to
+`~/.local/state/chinwag/service.log`.
 
 ```sh
 scripts/service status
+scripts/service check
 scripts/service uninstall
 ```
-
-Dictation and API clients share local models and one inference queue; no session is rejected for another being active. Both Parakeet and Cohere are installed; no cloud models are exposed. Quitting Chinwag stops the API and unloads the model. Installing replaces the old separate service LaunchAgent if present.
 
 ## API
 
@@ -40,8 +35,8 @@ Model     parakeet-unified-en-0.6b (default), cohere-transcribe-03-2026-Q4_K_M
 ```
 
 `GET /v1/models` returns `{object:"list",data:[{id,name,modes,default,state}]}`.
-Parakeet supports `live` and `batch`; Cohere supports `batch` only. The API default
-is always Parakeet, independently of the GUI dictation preference. Batch selection
+Parakeet supports `live` and `batch`; Cohere supports `batch` only. The default
+is Parakeet. Batch selection
 is `?model=<id>` then multipart `model` then the default. Unknown, empty and duplicate
 query selectors return400. `whisper-1` is a legacy batch alias for Parakeet, not a
 separate catalog entry. During startup a model may be `loading` and return503;

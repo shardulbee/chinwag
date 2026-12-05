@@ -9,20 +9,7 @@ cd "$root"
 "$root/tests/http/run.sh"
 
 arch="$(uname -m)"
-xcrun swiftc \
-  -swift-version 5 \
-  -parse-as-library \
-  -target "${arch}-apple-macos14.0" \
-  -typecheck \
-  -import-objc-header macos/Chinwag/Native/Chinwag-Bridging-Header.h \
-  -framework AppKit \
-  -framework ApplicationServices \
-  -framework AVFoundation \
-  -framework Carbon \
-  -framework CoreGraphics \
-  -framework CryptoKit \
-  -framework SwiftUI \
-  macos/Chinwag/*.swift
+xcrun swiftc -swift-version 5 -parse-as-library -target "${arch}-apple-macos14.0" -typecheck \
+  -import-objc-header macos/Chinwag/Native/Chinwag-Bridging-Header.h macos/Chinwag/*.swift
 
-bash -n scripts/build-app scripts/check scripts/fetch-native scripts/service
-plutil -lint macos/Chinwag/Info.plist >/dev/null
+bash -n scripts/build scripts/check scripts/fetch-native scripts/service

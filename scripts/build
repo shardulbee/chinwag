@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Builds dist/chinwag: the service binary and, in dist/chinwag/lib, transcribe.cpp's native libraries.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out="$root/dist/chinwag"
+"$root/scripts/fetch-native" >/dev/null
+native="$root/artifacts/transcribe-native-macos-arm64-metal"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+rm -rf "$out"; mkdir -p "$out/lib"
+cp "$native"/*.dylib "$out/lib/"
+cp "$native/contract.json" "$out/lib/"; cp -R "$native/licenses" "$out/"
+xcrun clang -O2 -mmacosx-version-min=14.0 -c "$root/macos/Chinwag/Native/ChinwagNativeBridge.c" -o "$tmp/native.o"
+xcrun swiftc -swift-version 5 -O -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+  -import-objc-header "$root/macos/Chinwag/Native/Chinwag-Bridging-Header.h" \
+  -L "$native" -ltranscribe -Xlinker -rpath -Xlinker @executable_path/lib \
+  "$tmp/native.o" "$root"/macos/Chinwag/*.swift -o "$out/chinwag"
+for f in "$out"/lib/*.dylib "$out/chinwag"; do codesign --force --sign - --timestamp=none "$f" >/dev/null; done
+echo "$out"

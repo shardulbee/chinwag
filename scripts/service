@@ -1,139 +1,88 @@
 #!/usr/bin/env bash
+# Chinwag as a LaunchAgent: starts at login, restarts if it exits, serves 127.0.0.1:3212.
 set -euo pipefail
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-engine_label="com.shardul.chinwag.service"
-menu_label="com.shardul.chinwag.menu"
-engine_plist="$HOME/Library/LaunchAgents/$engine_label.plist"
-menu_plist="$HOME/Library/LaunchAgents/$menu_label.plist"
-state_dir="$HOME/.local/state/chinwag"
-runtime_dir="$HOME/.local/share/chinwag/runtime"
-installed_app="$HOME/Applications/Chinwag.app"
+label="com.shardul.chinwag.service"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+home="$HOME/.local/share/chinwag/service"   # binary and libraries; models stay in ../models
+logs="$HOME/.local/state/chinwag"
+domain="gui/$(id -u)"
+port="${CHINWAG_PORT:-3212}"
+# The menu-bar app this replaces; install moves it aside until the service is proven, then removes it.
+old_label="com.shardul.chinwag.menu"
+old_plist="$HOME/Library/LaunchAgents/$old_label.plist"
+old_app="$HOME/Applications/Chinwag.app"
+aside="$logs/menu-app-aside"
 
-usage() {
-  echo "Usage: scripts/service {run|install [--adhoc | --sign IDENTITY]|status|uninstall}" >&2
-  exit 2
-}
+say_text="Chinwag is serving transcription from a background service."
 
-run_service() {
-  [[ -x "$root/dist/Chinwag.app/Contents/MacOS/Chinwag" ]] || {
-    echo "Build Chinwag first with scripts/build-app" >&2
-    exit 1
-  }
-  exec "$root/dist/Chinwag.app/Contents/MacOS/Chinwag"
-}
-
-new_plist() {
-  local path="$1"
-  rm -f "$path"
-  plutil -create xml1 "$path"
-  chmod 600 "$path"
-}
-
-plist_string() {
-  plutil -insert "$2" -string "$3" "$1"
-}
-
-plist_bool() {
-  plutil -insert "$2" -bool "$3" "$1"
-}
-
-plist_array() {
-  local path="$1" key="$2"
-  shift 2
-  plutil -insert "$key" -array "$path"
-  for value in "$@"; do plutil -insert "$key" -string "$value" -append "$path"; done
-}
-
-install_agents() {
-  [[ "$(uname -s)" == "Darwin" ]] || {
-    echo "LaunchAgent installation requires macOS" >&2
-    exit 1
-  }
-  if [[ $# -gt 0 ]]; then
-    "$root/scripts/build-app" "$@" >/dev/null
-  else
-    "$root/scripts/build-app" >/dev/null
-  fi
-
-  mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Applications" "$state_dir"
-  chmod 700 "$state_dir"
-  local domain="gui/$(id -u)"
-  # Migrate installations that used a separate Go engine LaunchAgent.
-  launchctl bootout "$domain/$engine_label" 2>/dev/null || true
-  launchctl bootout "$domain/$menu_label" 2>/dev/null || true
-  rm -f "$engine_plist"
-  rm -rf "$runtime_dir"
-
-  rm -rf "$installed_app"
-  ditto "$root/dist/Chinwag.app" "$installed_app"
-  rm -rf "$root/dist/Chinwag.app"
-  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-  "$lsregister" -f "$installed_app" >/dev/null 2>&1 || true
-  mdimport -i "$installed_app" >/dev/null 2>&1 || true
-
-  new_plist "$menu_plist"
-  plist_string "$menu_plist" Label "$menu_label"
-  plist_array "$menu_plist" ProgramArguments "$installed_app/Contents/MacOS/Chinwag"
-  plist_bool "$menu_plist" RunAtLoad true
-  plist_string "$menu_plist" ProcessType Interactive
-  plist_string "$menu_plist" LimitLoadToSessionType Aqua
-  plist_string "$menu_plist" StandardOutPath "$state_dir/menu.log"
-  plist_string "$menu_plist" StandardErrorPath "$state_dir/menu.log"
-
-  sleep 1
-  if ! launchctl bootstrap "$domain" "$menu_plist"; then
+check() { # Both models ready, a batch transcription and a live stream both return the clip's words.
+  local tmp models; tmp="$(mktemp -d)"
+  for _ in {1..600}; do
+    models="$(curl -fsS --max-time 2 http://127.0.0.1:$port/v1/models 2>/dev/null || true)"
+    [[ "$models" == *'"state":"ready"'* && "$models" != *loading* && "$models" != *error* ]] && break
     sleep 1
-    launchctl bootstrap "$domain" "$menu_plist"
-  fi
-  launchctl kickstart "$domain/$menu_label"
-
-  local engine_pid health ready=0
-  for _ in {1..60}; do
-    engine_pid="$(launchctl print "$domain/$menu_label" 2>/dev/null \
-      | awk '/^[[:space:]]*pid =/{print $3; exit}')"
-    health="$(curl --silent --max-time 1 \
-      "http://127.0.0.1:3212/healthz" 2>/dev/null || true)"
-    if [[ -n "$engine_pid" && "$health" == *"\"pid\":$engine_pid"* \
-      && ( "$health" == *'"state":"ready"'* || "$health" == *'"state":"loading"'* ) ]]; then
-      ready=1
-      break
-    fi
-    sleep 0.5
   done
-  if [[ "$ready" != 1 ]]; then
-    echo "Chinwag was installed, but its API did not become available." >&2
-    echo "Inspect $state_dir/menu.log and run scripts/service status." >&2
-    return 1
+  echo "models: $models"
+  say -o "$tmp/clip.wav" --data-format=LEI16@16000 "$say_text"
+  local batch; batch="$(curl -fsS --max-time 60 -F file=@"$tmp/clip.wav" -F model=parakeet-unified-en-0.6b \
+    "http://127.0.0.1:$port/v1/audio/transcriptions")"
+  echo "batch: $batch"
+  local live; live="$(python3 "$root/tests/integration/live.py" "ws://127.0.0.1:$port/v1/live" "$tmp/clip.wav" 2>&1 | grep '"text"\|"error"' || true)"
+  echo "live: $live"
+  rm -rf "$tmp"
+  [[ "$batch" == *[Ss]ervice* && "$live" == *[Ss]ervice* ]]
+}
+
+start() {
+  mkdir -p "$HOME/Library/LaunchAgents" "$logs"
+  rm -f "$plist"; plutil -create xml1 "$plist"
+  plutil -insert Label -string "$label" "$plist"
+  plutil -insert ProgramArguments -array "$plist"
+  plutil -insert ProgramArguments -string "$home/chinwag" -append "$plist"
+  plutil -insert RunAtLoad -bool true "$plist"
+  plutil -insert KeepAlive -bool true "$plist"
+  plutil -insert ProcessType -string Interactive "$plist"
+  plutil -insert StandardOutPath -string "$logs/service.log" "$plist"
+  plutil -insert StandardErrorPath -string "$logs/service.log" "$plist"
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  launchctl bootstrap "$domain" "$plist"
+}
+
+restore_menu_app() {
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  rm -f "$plist"
+  if [[ -f "$aside/$old_label.plist" ]]; then
+    mv "$aside/$old_label.plist" "$old_plist"
+    launchctl bootstrap "$domain" "$old_plist" && launchctl kickstart "$domain/$old_label" || true
+    echo "Restored the menu-bar app."
   fi
-
-  echo "Installed $installed_app"
-  echo "Transcription service: http://127.0.0.1:3212"
 }
 
-status_agents() {
-  local domain="gui/$(id -u)"
-  launchctl print "$domain/$menu_label" 2>/dev/null \
-    | grep -E '^\s*(state|pid|last exit code) =' || true
-  curl --fail --silent --show-error "http://127.0.0.1:3212/healthz" || true
-  echo
+install() {
+  [[ "$(uname -s)" == Darwin ]] || { echo "Chinwag needs macOS" >&2; exit 1; }
+  local built; built="$("$root/scripts/build")"
+  rm -rf "$home.new"; ditto "$built" "$home.new"; rm -rf "$home"; mv "$home.new" "$home"
+  mkdir -p "$aside"
+  if [[ -f "$old_plist" ]]; then # Stop the menu-bar app and keep it from starting at login, but keep it.
+    launchctl bootout "$domain/$old_label" 2>/dev/null || true
+    mv "$old_plist" "$aside/"
+  fi
+  start
+  if ! check; then
+    echo "Chinwag service failed its check; see $logs/service.log" >&2
+    restore_menu_app
+    exit 1
+  fi
+  rm -rf "$old_app" "$aside"
+  echo "Chinwag service installed and checked: $home/chinwag (log $logs/service.log)"
 }
 
-uninstall_agents() {
-  local domain="gui/$(id -u)"
-  launchctl bootout "$domain/$engine_label" 2>/dev/null || true
-  launchctl bootout "$domain/$menu_label" 2>/dev/null || true
-  rm -f "$engine_plist" "$menu_plist"
-  rm -rf "$installed_app" "$runtime_dir"
-  echo "Removed the Chinwag LaunchAgents, runtime, and menu-bar app"
-}
-
-command="${1:-}"
-shift || true
-case "$command" in
-  run) [[ $# == 0 ]] || usage; run_service ;;
-  install) install_agents "$@" ;;
-  status) [[ $# == 0 ]] || usage; status_agents ;;
-  uninstall) [[ $# == 0 ]] || usage; uninstall_agents ;;
-  *) usage ;;
+case "${1:-}" in
+  install) install ;;
+  check) check ;;
+  status) launchctl print "$domain/$label" 2>/dev/null | grep -E '^\s*(state|pid|last exit code) =' || true
+          curl -fsS http://127.0.0.1:3212/healthz || true; echo ;;
+  uninstall) launchctl bootout "$domain/$label" 2>/dev/null || true; rm -rf "$plist" "$home"; echo "Removed the Chinwag service" ;;
+  *) echo "Usage: scripts/service {install|check|status|uninstall}" >&2; exit 2 ;;
 esac
