@@ -12,8 +12,9 @@ scripts/service install
 ```
 
 This builds `dist/chinwag`, installs it to `~/.local/share/chinwag/service`, and runs it as the LaunchAgent
-`com.shardul.chinwag.service`: it starts at login and restarts if it exits. Each start first re-applies
-`tailscale serve --bg --https=8444 http://127.0.0.1:3212`, the tailnet address maitre uses. Install also removes
+`com.shardul.chinwag.service`: it starts at login and restarts if it exits. A second LaunchAgent,
+`com.shardul.chinwag.tailnet`, keeps `tailscale serve --https=8444 http://127.0.0.1:3212` running in the
+foreground, so the tailnet address maitre uses comes back by itself when Tailscale restarts or updates. Install also removes
 the old menu-bar app, its LaunchAgent and the `~/.local/state/chinwag-pre-27eda39` backup. Models live in
 `~/.local/share/chinwag/models`; missing ones download on start (0.73 GB and 1.56 GB), and files already there are
 kept. Logs go to `~/.local/state/chinwag/service.log`.

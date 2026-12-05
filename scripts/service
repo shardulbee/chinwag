@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
-# Chinwag as a LaunchAgent: starts at login, restarts if it exits, serves 127.0.0.1:3212,
-# and publishes it on the tailnet at :8444 (re-applied at every start, since a Tailscale update can drop it).
+# Chinwag as a LaunchAgent: starts at login, restarts if it exits, serves 127.0.0.1:3212.
+# A second LaunchAgent keeps a foreground `tailscale serve` publishing it on the tailnet at :8444: when Tailscale
+# restarts or updates, that process exits and launchd starts it again, so the rule comes back.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 label="com.shardul.chinwag.service"
 plist="$HOME/Library/LaunchAgents/$label.plist"
+tailnet_label="com.shardul.chinwag.tailnet"
+tailnet_plist="$HOME/Library/LaunchAgents/$tailnet_label.plist"
 home="$HOME/.local/share/chinwag/service"   # binary and libraries; models stay in ../models
 logs="$HOME/.local/state/chinwag"
 domain="gui/$(id -u)"
 tailscale="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+agent() { # plist label log program [arguments…]: RunAtLoad and KeepAlive
+  local path="$1" name="$2" log="$3"; shift 3
+  rm -f "$path"; plutil -create xml1 "$path"
+  plutil -insert Label -string "$name" "$path"
+  plutil -insert ProgramArguments -array "$path"
+  for arg in "$@"; do plutil -insert ProgramArguments -string "$arg" -append "$path"; done
+  plutil -insert RunAtLoad -bool true "$path"
+  plutil -insert KeepAlive -bool true "$path"
+  plutil -insert ProcessType -string Interactive "$path"
+  plutil -insert StandardOutPath -string "$log" "$path"
+  plutil -insert StandardErrorPath -string "$log" "$path"
+}
 
 install() {
   local built; built="$("$root/scripts/build")"
@@ -17,28 +33,23 @@ install() {
   rm -rf "$HOME/Library/LaunchAgents/com.shardul.chinwag.menu.plist" "$HOME/Applications/Chinwag.app" \
     "$HOME/.local/state/chinwag-pre-27eda39"
   launchctl bootout "$domain/$label" 2>/dev/null || true
+  launchctl bootout "$domain/$tailnet_label" 2>/dev/null || true
+  "$tailscale" serve --https=8444 off 2>/dev/null || true # a background rule would clash with the agent's
   rm -rf "$home"; mkdir -p "$(dirname "$home")" "$logs" "$HOME/Library/LaunchAgents"; ditto "$built" "$home"
-  rm -f "$plist"; plutil -create xml1 "$plist"
-  plutil -insert Label -string "$label" "$plist"
-  plutil -insert ProgramArguments -array "$plist"
-  for arg in /bin/sh -c "\"$tailscale\" serve --bg --https=8444 http://127.0.0.1:3212; exec \"$home/chinwag\""; do
-    plutil -insert ProgramArguments -string "$arg" -append "$plist"
-  done
-  plutil -insert RunAtLoad -bool true "$plist"
-  plutil -insert KeepAlive -bool true "$plist"
-  plutil -insert ProcessType -string Interactive "$plist"
-  plutil -insert StandardOutPath -string "$logs/service.log" "$plist"
-  plutil -insert StandardErrorPath -string "$logs/service.log" "$plist"
+  agent "$plist" "$label" "$logs/service.log" "$home/chinwag"
+  agent "$tailnet_plist" "$tailnet_label" "$logs/tailnet.log" "$tailscale" serve --https=8444 http://127.0.0.1:3212
   launchctl bootstrap "$domain" "$plist"
+  launchctl bootstrap "$domain" "$tailnet_plist"
   for _ in {1..120}; do curl -fsS --max-time 2 http://127.0.0.1:3212/v1/models 2>/dev/null | grep -q '"ready"' && break; sleep 1; done
   curl -fsS http://127.0.0.1:3212/v1/models; echo
-  "$tailscale" serve status
+  sleep 3; curl -fsS --max-time 5 -o /dev/null -w "tailnet :8444 %{http_code}\n" https://turbogadget.li-werner.ts.net:8444/v1/models || true
 }
 
 case "${1:-}" in
   install) install ;;
   status) launchctl print "$domain/$label" 2>/dev/null | grep -E '^\s*(state|pid|last exit code) =' || true
           curl -fsS http://127.0.0.1:3212/healthz || true; echo ;;
-  uninstall) launchctl bootout "$domain/$label" 2>/dev/null || true; rm -rf "$plist" "$home"; echo "Removed the Chinwag service" ;;
+  uninstall) launchctl bootout "$domain/$label" 2>/dev/null || true; launchctl bootout "$domain/$tailnet_label" 2>/dev/null || true
+             rm -rf "$plist" "$tailnet_plist" "$home"; echo "Removed the Chinwag service and its tailnet agent" ;;
   *) echo "Usage: scripts/service {install|status|uninstall}" >&2; exit 2 ;;
 esac
