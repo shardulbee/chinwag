@@ -1,15 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-
 "$root/scripts/fetch-native"
-"$root/tests/engine/run.sh"
-"$root/tests/http/run.sh"
-
-arch="$(uname -m)"
-xcrun swiftc -swift-version 5 -parse-as-library -target "${arch}-apple-macos14.0" -typecheck \
-  -import-objc-header macos/Chinwag/Native/Chinwag-Bridging-Header.h macos/Chinwag/*.swift
-
+CGO_ENABLED=1 CC="xcrun clang" CGO_LDFLAGS="-Wl,-rpath,$root/artifacts/transcribe-native-macos-arm64-metal" nix shell nixpkgs#go -c sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./...'
 bash -n scripts/build scripts/check scripts/fetch-native scripts/service

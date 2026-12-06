@@ -1,23 +1,24 @@
 # Chinwag
 
 Local speech-to-text for macOS: Parakeet Unified (live and batch) and Cohere Transcribe (batch) on Apple Metal,
-served on `127.0.0.1:3212` by a background service. No menu bar, no microphone, no UI.
+through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp). One Go binary joins the tailnet as its
+own node, `https://chinwag.li-werner.ts.net` (embedded tsnet, no Tailscale app needed), and also serves
+`127.0.0.1:3212` on the Mac.
 
 ## Install
 
-Requires Apple silicon, macOS 14+, and Xcode command-line tools.
+Requires Apple silicon, macOS 14+, Xcode command-line tools and Nix (for Go).
 
 ```sh
 scripts/service install
 ```
 
 This builds `dist/chinwag`, installs it to `~/.local/share/chinwag/service`, and runs it as the LaunchAgent
-`com.shardul.chinwag.service`: it starts at login and restarts if it exits. A second LaunchAgent,
-`com.shardul.chinwag.tailnet`, keeps `tailscale serve --https=8444 http://127.0.0.1:3212` running in the
-foreground, so the tailnet address maitre uses comes back by itself when Tailscale restarts or updates. Install also removes
-the old menu-bar app, its LaunchAgent and the `~/.local/state/chinwag-pre-27eda39` backup. Models live in
-`~/.local/share/chinwag/models`; missing ones download on start (0.73 GB and 1.56 GB), and files already there are
-kept. Logs go to `~/.local/state/chinwag/service.log`.
+`com.shardul.chinwag.service`: it starts at login and restarts if it exits. Install also removes earlier installs
+(the menu-bar app, its backup, the `tailscale serve` agent). On the first start the log prints a
+`https://login.tailscale.com/…` URL; open it once to add the `chinwag` node, whose state then lives in
+`~/.local/share/chinwag/tailnet`. Models live in `~/.local/share/chinwag/models`; missing ones download on start
+(0.73 GB and 1.56 GB). Logs go to `~/.local/state/chinwag/service.log`.
 
 ```sh
 scripts/service status
@@ -29,7 +30,7 @@ scripts/service uninstall
 OpenAI-compatible transcription for native apps and CLI clients.
 
 ```text
-Base URL  http://127.0.0.1:3212/v1
+Base URL  https://chinwag.li-werner.ts.net/v1 (tailnet) or http://127.0.0.1:3212/v1 (the Mac)
 POST      /audio/transcriptions
 Model     parakeet-unified-en-0.6b (default), cohere-transcribe-03-2026-Q4_K_M
 ```
@@ -54,7 +55,7 @@ WS   /v1/live?model=<id>      send binary 16 kHz mono PCM16 LE frames, then {"ty
 
 Finals drop fillers (um, uh, er, ah, hmm) and immediate repeats ("the the"), keeping the model's punctuation.
 
-No API key required. Use `not-needed` if your client requires one. Loopback only, no HTTP authentication. Keep it private.
+No API key required. Use `not-needed` if your client requires one. Tailnet and loopback only, no HTTP authentication.
 
 ## Check
 
@@ -62,6 +63,4 @@ No API key required. Use `not-needed` if your client requires one. Loopback only
 scripts/check
 ```
 
-With both verified model files in `MODEL_DIR`, `python3 tests/integration/models.py`
-tests the unified catalog, both batch models, routing errors and live capabilities.
-With the model installed, `python3 tests/integration/run.py` tests real Metal transcription, concurrent live streams, and warm API latency. `python3 tests/integration/live.py <ws-url> <wav>` measures real-time end-to-final latency.
+Runs gofmt, go vet and the Go tests. `chinwag -port 3229 -hostname ""` serves a second copy on loopback only.
