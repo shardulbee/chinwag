@@ -1,9 +1,9 @@
-// Package transcribe calls transcribe.cpp (artifacts/transcribe-native-macos-arm64-metal) on Apple Metal.
+// Package transcribe calls transcribe.cpp's prebuilt macOS libraries (package.nix) on Apple Metal.
 package transcribe
 
 /*
 #cgo CFLAGS: -I${SRCDIR}
-#cgo LDFLAGS: -L${SRCDIR}/../../artifacts/transcribe-native-macos-arm64-metal -ltranscribe
+#cgo LDFLAGS: -ltranscribe
 #include "parakeet.h"
 #include <stdlib.h>
 

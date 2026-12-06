@@ -1,5 +1,5 @@
 // Chinwag: Parakeet and Cohere speech to text on Apple Metal. It joins the tailnet as its own node and serves
-// https://<hostname>.<tailnet>.ts.net, and also 127.0.0.1:<port> on the Mac. Run by launchd (scripts/service).
+// https://<hostname>.<tailnet>.ts.net, and also 127.0.0.1:<port> on the Mac. Run by launchd (Homelab's Turbogadget config).
 package main
 
 import (
@@ -25,16 +25,17 @@ import (
 
 const maxUpload = 25 << 20
 
+// libDir holds transcribe.cpp's ggml backend libraries; package.nix sets it.
+var libDir string
+
 func main() {
 	port := flag.String("port", "3212", "loopback port")
 	hostname := flag.String("hostname", "chinwag", "tailnet node name; empty serves loopback only")
 	flag.Parse()
 	home, _ := os.UserHomeDir()
 	data := filepath.Join(home, ".local/share/chinwag")
-	exe, _ := os.Executable()
-	libs := filepath.Join(filepath.Dir(exe), "lib")
 	for _, s := range specs {
-		go prepare(s, filepath.Join(data, "models"), libs)
+		go prepare(s, filepath.Join(data, "models"), libDir)
 	}
 
 	mux := http.NewServeMux()

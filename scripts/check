@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$root"
-"$root/scripts/fetch-native"
-CGO_ENABLED=1 CC="xcrun clang" CGO_LDFLAGS="-Wl,-rpath,$root/artifacts/transcribe-native-macos-arm64-metal" nix shell nixpkgs#go -c sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./...'
-bash -n scripts/build scripts/check scripts/fetch-native scripts/service

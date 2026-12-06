@@ -7,23 +7,13 @@ own node, `https://chinwag.li-werner.ts.net` (embedded tsnet, no Tailscale app n
 
 ## Install
 
-Requires Apple silicon, macOS 14+, Xcode command-line tools and Nix (for Go).
-
-```sh
-scripts/service install
-```
-
-This builds `dist/chinwag`, installs it to `~/.local/share/chinwag/service`, and runs it as the LaunchAgent
-`com.shardul.chinwag.service`: it starts at login and restarts if it exits. Install also removes earlier installs
-(the menu-bar app, its backup, the `tailscale serve` agent). On the first start the log prints a
+`nix build` builds the binary (`packages.aarch64-darwin.default`, Apple silicon only) against transcribe.cpp's
+released Metal libraries. Turbogadget runs it as a Home Manager launch agent declared in
+[Homelab](https://github.com/shardulbee/homelab) (`machines/turbogadget/home.nix`): it starts at login, restarts if
+it exits, and logs to `~/.local/state/chinwag/service.log`. On the first start the log prints a
 `https://login.tailscale.com/…` URL; open it once to add the `chinwag` node, whose state then lives in
 `~/.local/share/chinwag/tailnet`. Models live in `~/.local/share/chinwag/models`; missing ones download on start
-(0.73 GB and 1.56 GB). Logs go to `~/.local/state/chinwag/service.log`.
-
-```sh
-scripts/service status
-scripts/service uninstall
-```
+(0.73 GB and 1.56 GB).
 
 ## API
 
@@ -59,8 +49,5 @@ No API key required. Use `not-needed` if your client requires one. Tailnet and l
 
 ## Check
 
-```sh
-scripts/check
-```
-
-Runs gofmt, go vet and the Go tests. `chinwag -port 3229 -hostname ""` serves a second copy on loopback only.
+`nix build` runs the Go tests for the transcript cleaner and chunking. `nix run . -- -port 3229 -hostname ""`
+serves a second copy on loopback only.
