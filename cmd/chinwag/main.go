@@ -140,7 +140,7 @@ func batch(w http.ResponseWriter, r *http.Request) {
 	}
 	var s *spec
 	for i := range specs {
-		if specs[i].ID == id || (id == dictateID && specs[i].ID == parakeet.ID) {
+		if specs[i].ID == id || (id == dictateID && specs[i].ID == cohere.ID) {
 			s = &specs[i]
 		}
 	}
@@ -176,21 +176,11 @@ func batch(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := record{Time: time.Now(), Model: id, Mode: "batch", Seconds: float64(len(pcm)) / sampleRate,
 		hints: hints{Context: r.FormValue("context"), Keyterms: r.MultipartForm.Value["keyterms[]"]}}
-	all := chunks(pcm)
-	var parts []string
-	for i := 0; i < len(all); i += transcribe.MaxBatch {
-		texts, err := m.Batch(all[i:min(len(all), i+transcribe.MaxBatch)], language)
-		if err != nil {
-			fail(w, 500, err.Error())
-			return
-		}
-		for _, t := range texts {
-			if t = strings.TrimSpace(t); t != "" {
-				parts = append(parts, t)
-			}
-		}
+	text, err := whole(m, pcm, language)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
 	}
-	text := clean(strings.Join(parts, " "))
 	rec.Raw, rec.SpeechMS = text, time.Since(rec.Time).Milliseconds()
 	if text == "" {
 		fail(w, 422, "no speech was detected")
@@ -221,9 +211,28 @@ func batch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// whole transcribes a finished clip in one pass.
+func whole(m *transcribe.Model, pcm []float32, language string) (string, error) {
+	all := chunks(pcm)
+	var parts []string
+	for i := 0; i < len(all); i += transcribe.MaxBatch {
+		texts, err := m.Batch(all[i:min(len(all), i+transcribe.MaxBatch)], language)
+		if err != nil {
+			return "", err
+		}
+		for _, t := range texts {
+			if t = strings.TrimSpace(t); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return clean(strings.Join(parts, " ")), nil
+}
+
 // live is the WebSocket /v1/live?model=: binary 16 kHz mono PCM16 LE frames, then {"type":"end"}. It sends
 // {"type":"partial","text"} as the transcript changes, then one {"type":"final","text"} and closes, or one
-// {"type":"error","message"}. Browsers (Choux) may connect. dictate sends no partials, and reads the hints of a
+// {"type":"error","message"}. Browsers (Choux) may connect. dictate sends no partials: it transcribes the whole clip
+// at the end, which hears more than the stream does, and reads the hints of a
 // {"type":"session.update","context","keyterms"} sent any time before the end.
 func live(w http.ResponseWriter, r *http.Request) {
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -246,7 +255,11 @@ func live(w http.ResponseWriter, r *http.Request) {
 		stop(websocket.StatusPolicyViolation, "unknown live model "+id+"; see /v1/live/models")
 		return
 	}
-	m, why := model(parakeet.ID)
+	speech := parakeet
+	if id == dictateID {
+		speech = cohere
+	}
+	m, why := model(speech.ID)
 	if m == nil {
 		stop(websocket.StatusPolicyViolation, why)
 		return
@@ -276,6 +289,10 @@ func live(w http.ResponseWriter, r *http.Request) {
 				stop(websocket.StatusUnsupportedData, "expected nonempty 16 kHz mono PCM16 little-endian frames")
 				return
 			}
+			if id == dictateID {
+				heard = append(heard, samples(msg)...)
+				continue
+			}
 			if stream == nil {
 				if stream, err = m.Stream(parakeet.Language); err != nil {
 					stop(websocket.StatusInternalError, err.Error())
@@ -289,7 +306,7 @@ func live(w http.ResponseWriter, r *http.Request) {
 				stop(websocket.StatusInternalError, err.Error())
 				return
 			}
-			if text = clean(text); id != dictateID && text != "" && text != last {
+			if text = clean(text); text != "" && text != last {
 				last = text
 				send(map[string]string{"type": "partial", "text": text})
 			}
@@ -310,12 +327,15 @@ func live(w http.ResponseWriter, r *http.Request) {
 		ended := time.Now()
 		final := ""
 		if stream != nil {
-			if final, err = stream.Finish(); err != nil {
-				stop(websocket.StatusInternalError, err.Error())
-				return
-			}
+			final, err = stream.Finish()
+			final = clean(final)
+		} else if len(heard) > 0 {
+			final, err = whole(m, heard, speech.Language)
 		}
-		final = clean(final)
+		if err != nil {
+			stop(websocket.StatusInternalError, err.Error())
+			return
+		}
 		rec.Raw, rec.Seconds, rec.SpeechMS = final, float64(len(heard))/sampleRate, time.Since(ended).Milliseconds()
 		if id == dictateID && final != "" {
 			final, err = polish(ctx, final, rec.hints)

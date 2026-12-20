@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// dictateID is the polished model: Parakeet's transcript, then a language model's cleanup with the saved vocabulary
+// dictateID is the polished model: Cohere's transcript of the whole clip, then a language model's cleanup with the saved vocabulary
 // and style and the request's context and keyterms. Every other model returns what was said.
 const dictateID = "dictate"
 

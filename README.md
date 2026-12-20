@@ -48,7 +48,7 @@ Finals drop fillers (um, uh, er, ah, hmm) and immediate repeats ("the the"), kee
 ## Dictate
 
 The model `dictate`, shown as Sharkey (live and batch), is polished text, shaped after [Function's API](https://functionvoice.ai/docs/api):
-Parakeet's transcript, then a cleanup by a language model (`-cleanup-url`, an OpenAI chat completions endpoint, by
+Cohere's transcript of the whole clip once it ends, then a cleanup by a language model (`-cleanup-url`, an OpenAI chat completions endpoint, by
 default maitre's Fireworks route, and `-cleanup-model`). The cleanup fixes misheard terms, drops false starts, resolves
 self-corrections and punctuates; it never answers what was said. A failed cleanup fails the request. It reads:
 

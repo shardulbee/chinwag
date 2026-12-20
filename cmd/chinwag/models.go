@@ -155,7 +155,10 @@ func catalog(liveOnly bool) []map[string]any {
 			state = "loading"
 		}
 		out = append(out, map[string]any{"id": s.ID, "name": s.Name, "modes": modes, "state": state, "default": s.ID == parakeet.ID})
-		if s.ID == parakeet.ID {
+		if s.ID == parakeet.ID { // dictate is live too, on Cohere
+			if state = states[cohere.ID]; state == "" {
+				state = "loading"
+			}
 			out = append(out, map[string]any{"id": dictateID, "name": "Sharkey", "modes": modes, "state": state, "default": false})
 		}
 	}
