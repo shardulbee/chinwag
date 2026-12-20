@@ -1,0 +1,64 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Dictation",
+    "version": "1",
+    "description": "Shardul's dictation service (Chinwag). Every app he dictates in (Alabaster, Chouquette, the Mac push-to-talk app) uses its model Sharkey: a speech recognizer's transcript, then a cleanup pass by a language model. These tools change what that cleanup does for every app at once, from the next dictation on: the vocabulary it corrects misheard words against, and the style it writes in."
+  },
+  "paths": {
+    "/v1/vocabulary": {
+      "get": {
+        "operationId": "getVocabulary", "x-executor-toolPath": "vocabulary.get",
+        "summary": "Read the dictation vocabulary",
+        "description": "The saved vocabulary, one entry a line. An entry is a term spelled the way it should be written (Chouquette), or a known mishearing as \"heard -> meant\" (shuket -> Chouquette).",
+        "responses": { "200": { "$ref": "#/components/responses/note" } }
+      },
+      "post": {
+        "operationId": "addVocabulary", "x-executor-toolPath": "vocabulary.add",
+        "summary": "Add terms or mishearings to the dictation vocabulary",
+        "description": "Add entries, one a line; lines already saved are skipped. Use it when a dictated message plainly had a name, product or identifier wrong: add \"heard -> meant\" with the words as they were written and the term as it should be (parkey -> Parakeet), or just the term when no single mishearing stands out. Add only what context makes certain, and only names and terms, never ordinary words or phrasing. Returns the whole vocabulary.",
+        "requestBody": { "$ref": "#/components/requestBodies/note" },
+        "responses": { "200": { "$ref": "#/components/responses/note" } }
+      },
+      "put": {
+        "operationId": "replaceVocabulary", "x-executor-toolPath": "vocabulary.replace",
+        "summary": "Replace the whole dictation vocabulary",
+        "description": "Save text as the whole vocabulary, to remove or fix entries. Read it first and send back everything that should stay.",
+        "requestBody": { "$ref": "#/components/requestBodies/note" },
+        "responses": { "200": { "$ref": "#/components/responses/note" } }
+      }
+    },
+    "/v1/style": {
+      "get": {
+        "operationId": "getStyle", "x-executor-toolPath": "style.get",
+        "summary": "Read the dictation writing style",
+        "description": "The saved note, in plain sentences, on how dictated text is written: casing, punctuation, formality and anything else Shardul asked for. The cleanup follows it over its own defaults.",
+        "responses": { "200": { "$ref": "#/components/responses/note" } }
+      },
+      "put": {
+        "operationId": "setStyle", "x-executor-toolPath": "style.set",
+        "summary": "Replace the dictation writing style",
+        "description": "Save text as the whole style note. Read it first, change only what was asked and keep the rest. Write short plain instructions, such as \"all lowercase, also names and i\" or \"no period at the very end\".",
+        "requestBody": { "$ref": "#/components/requestBodies/note" },
+        "responses": { "200": { "$ref": "#/components/responses/note" } }
+      }
+    },
+    "/v1/dictations": {
+      "get": {
+        "operationId": "listDictations", "x-executor-toolPath": "dictations.list",
+        "summary": "List recent dictations",
+        "description": "The dictations kept for 30 days, newest first: what the recognizer heard (raw), what was returned (text), the context and keyterms the app sent, and timings. Use it to see how a message was misheard before adding to the vocabulary, or to check a style change.",
+        "parameters": [{ "name": "limit", "in": "query", "description": "Most dictations to return (default 10).", "schema": { "type": "integer", "minimum": 1, "default": 10 } }],
+        "responses": { "200": { "description": "Dictations", "content": { "application/json": { "schema": { "type": "object", "required": ["dictations"], "properties": { "dictations": { "type": "array", "items": { "type": "object", "properties": {
+          "id": { "type": "string" }, "time": { "type": "string", "format": "date-time" }, "model": { "type": "string" }, "mode": { "type": "string" }, "seconds": { "type": "number" },
+          "raw": { "type": "string" }, "text": { "type": "string" }, "error": { "type": "string" }, "speech_ms": { "type": "integer" }, "cleanup_ms": { "type": "integer" },
+          "context": { "type": "string" }, "keyterms": { "type": "array", "items": { "type": "string" } } } } } } } } } } }
+      }
+    }
+  },
+  "components": {
+    "requestBodies": { "note": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/note" } } } } },
+    "responses": { "note": { "description": "The saved text", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/note" } } } } },
+    "schemas": { "note": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } } }
+  }
+}

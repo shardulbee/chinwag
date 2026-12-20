@@ -11,7 +11,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -100,6 +103,7 @@ func polish(ctx context.Context, raw string, h hints) (string, error) {
 
 // record is one kept dictation: <id>.json beside <id>.wav, for the test set and the nightly second opinion.
 type record struct {
+	ID        string    `json:"id"` // <id>.wav and <id>.json under /v1/dictations/
 	Time      time.Time `json:"time"`
 	Model     string    `json:"model"`
 	Mode      string    `json:"mode"`
@@ -124,7 +128,8 @@ func keep(r record, audio []float32) {
 		log.Printf("keep: %v", err)
 		return
 	}
-	base := filepath.Join(dir, r.Time.UTC().Format("20060102T150405.000000000Z"))
+	r.ID = r.Time.UTC().Format("20060102T150405.000000000Z")
+	base := filepath.Join(dir, r.ID)
 	info, _ := json.MarshalIndent(r, "", " ")
 	for path, data := range map[string][]byte{base + ".wav": wav(audio), base + ".json": info} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
@@ -160,21 +165,50 @@ func wav(s []float32) []byte {
 	return b
 }
 
-// notes serves a saved note as text: GET reads it, PUT replaces it.
+var notesMu sync.Mutex
+
+// notes serves a saved note as {"text"}: GET reads it, PUT replaces it, POST adds the lines it lacks.
 func notes(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "PUT" {
-			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxNote))
-			if err != nil {
-				fail(w, 413, name+" is limited to 64 KB")
+		if r.Method != "GET" {
+			var in struct{ Text string }
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxNote)).Decode(&in) != nil {
+				fail(w, 400, `send {"text": "…"}, at most 64 KB`)
 				return
 			}
-			if err := os.WriteFile(filepath.Join(dataDir, name+".txt"), b, 0o600); err != nil {
+			notesMu.Lock()
+			defer notesMu.Unlock()
+			text := in.Text
+			if r.Method == "POST" {
+				text = note(name)
+				for _, line := range strings.Split(in.Text, "\n") {
+					if line = strings.TrimSpace(line); line != "" && !slices.Contains(strings.Split(text, "\n"), line) {
+						text += "\n" + line
+					}
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dataDir, name+".txt"), []byte(strings.TrimSpace(text)+"\n"), 0o600); err != nil {
 				fail(w, 500, err.Error())
 				return
 			}
+			log.Printf("%s %s %q", name, r.Method, in.Text)
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, note(name)+"\n")
+		writeJSON(w, 200, map[string]string{"text": note(name)})
 	}
+}
+
+// dictations lists the kept dictations, newest first.
+func dictations(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 10
+	}
+	names, _ := filepath.Glob(filepath.Join(dataDir, "dictations", "*.json"))
+	out := []json.RawMessage{}
+	for i := len(names) - 1; i >= 0 && len(out) < limit; i-- {
+		if b, err := os.ReadFile(names[i]); err == nil {
+			out = append(out, b)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"dictations": out})
 }

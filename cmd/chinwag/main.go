@@ -54,6 +54,13 @@ func main() {
 		mux.HandleFunc("GET /v1/"+name, notes(name))
 		mux.HandleFunc("PUT /v1/"+name, notes(name))
 	}
+	mux.HandleFunc("POST /v1/vocabulary", notes("vocabulary"))
+	mux.HandleFunc("GET /v1/dictations", dictations)
+	mux.Handle("GET /v1/dictations/", http.StripPrefix("/v1/dictations/", http.FileServer(http.Dir(filepath.Join(dataDir, "dictations")))))
+	mux.HandleFunc("GET /v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, openapi)
+	})
 	mux.HandleFunc("GET /v1/live", live)
 
 	local, err := net.Listen("tcp", "127.0.0.1:"+*port)

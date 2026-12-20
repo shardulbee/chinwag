@@ -56,8 +56,15 @@ self-corrections and punctuates; it never answers what was said. A failed cleanu
 context       what the speaker was reading, such as the last reply in a chat; its last 8 KB count
 keyterms[]    names and terms to spell exactly as given
               batch: multipart fields. live: {"type":"session.update","context":…,"keyterms":[…]} before {"type":"end"}
-GET, PUT /v1/vocabulary    saved terms, one a line, and known mishearings as "heard -> meant" (text/plain)
-GET, PUT /v1/style         a saved note on how to write (text/plain)
+```
+
+What it corrects against and how it writes are saved here and changed for every app at once, as `{"text": …}`:
+
+```text
+GET, PUT /v1/vocabulary    terms, one a line, and known mishearings as "heard -> meant"; POST adds the lines it lacks
+GET, PUT /v1/style         a note on how to write
+GET /v1/dictations         the kept dictations, newest first (limit=10); /v1/dictations/<id>.wav is one's audio
+GET /v1/openapi.json       these, for agents: Executor's Dictation app makes its tools from it
 ```
 
 Live `dictate` sends no partials, only the final. Every dictation that had speech, on any model, is kept for
