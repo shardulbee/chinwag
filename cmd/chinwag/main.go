@@ -31,9 +31,13 @@ var libDir string
 func main() {
 	port := flag.String("port", "3212", "loopback port")
 	hostname := flag.String("hostname", "chinwag", "tailnet node name; empty serves loopback only")
-	flag.Parse()
 	home, _ := os.UserHomeDir()
-	data := filepath.Join(home, ".local/share/chinwag")
+	flag.StringVar(&dataDir, "data", filepath.Join(home, ".local/share/chinwag"), "where models, the tailnet node, notes and kept dictations live")
+	flag.StringVar(&cleanupURL, "cleanup-url", "https://maitre.li-werner.ts.net/fireworks/v1/chat/completions", "the chat completions endpoint that cleans up dictate's text")
+	flag.StringVar(&cleanupModel, "cleanup-model", "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast", "its model")
+	flag.IntVar(&keepDays, "keep-days", 30, "days to keep each dictation's audio and text; 0 keeps none")
+	flag.Parse()
+	data := dataDir
 	for _, s := range specs {
 		go prepare(s, filepath.Join(data, "models"), libDir)
 	}
@@ -46,6 +50,10 @@ func main() {
 		mux.HandleFunc(path, models(path == "/v1/live/models"))
 	}
 	mux.HandleFunc("POST /v1/audio/transcriptions", batch)
+	for _, name := range []string{"vocabulary", "style"} {
+		mux.HandleFunc("GET /v1/"+name, notes(name))
+		mux.HandleFunc("PUT /v1/"+name, notes(name))
+	}
 	mux.HandleFunc("GET /v1/live", live)
 
 	local, err := net.Listen("tcp", "127.0.0.1:"+*port)
@@ -98,7 +106,8 @@ func models(liveOnly bool) http.HandlerFunc {
 	}
 }
 
-// batch is OpenAI's POST /v1/audio/transcriptions: multipart file, model (?model= wins), language, response_format.
+// batch is OpenAI's POST /v1/audio/transcriptions: multipart file, model (?model= wins), language, response_format,
+// and for dictate (as Function's API has them) context and keyterms[].
 func batch(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
 		fail(w, 403, "browser requests are not allowed")
@@ -124,7 +133,7 @@ func batch(w http.ResponseWriter, r *http.Request) {
 	}
 	var s *spec
 	for i := range specs {
-		if specs[i].ID == id {
+		if specs[i].ID == id || (id == dictateID && specs[i].ID == parakeet.ID) {
 			s = &specs[i]
 		}
 	}
@@ -158,6 +167,8 @@ func batch(w http.ResponseWriter, r *http.Request) {
 	if language == "" {
 		language = s.Language
 	}
+	rec := record{Time: time.Now(), Model: id, Mode: "batch", Seconds: float64(len(pcm)) / sampleRate,
+		hints: hints{Context: r.FormValue("context"), Keyterms: r.MultipartForm.Value["keyterms[]"]}}
 	all := chunks(pcm)
 	var parts []string
 	for i := 0; i < len(all); i += transcribe.MaxBatch {
@@ -173,8 +184,22 @@ func batch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	text := clean(strings.Join(parts, " "))
+	rec.Raw, rec.SpeechMS = text, time.Since(rec.Time).Milliseconds()
 	if text == "" {
 		fail(w, 422, "no speech was detected")
+		return
+	}
+	if id == dictateID {
+		began := time.Now()
+		text, err = polish(r.Context(), text, rec.hints)
+		rec.CleanupMS = time.Since(began).Milliseconds()
+	}
+	if rec.Text = text; err != nil {
+		rec.Error = err.Error()
+	}
+	keep(rec, pcm)
+	if err != nil {
+		fail(w, 502, err.Error())
 		return
 	}
 	switch r.FormValue("response_format") {
@@ -191,7 +216,8 @@ func batch(w http.ResponseWriter, r *http.Request) {
 
 // live is the WebSocket /v1/live?model=: binary 16 kHz mono PCM16 LE frames, then {"type":"end"}. It sends
 // {"type":"partial","text"} as the transcript changes, then one {"type":"final","text"} and closes, or one
-// {"type":"error","message"}. Browsers (Choux) may connect.
+// {"type":"error","message"}. Browsers (Choux) may connect. dictate sends no partials, and reads the hints of a
+// {"type":"session.update","context","keyterms"} sent any time before the end.
 func live(w http.ResponseWriter, r *http.Request) {
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -209,11 +235,11 @@ func live(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id = parakeet.ID
 	}
-	if id != parakeet.ID {
+	if id != parakeet.ID && id != dictateID {
 		stop(websocket.StatusPolicyViolation, "unknown live model "+id+"; see /v1/live/models")
 		return
 	}
-	m, why := model(id)
+	m, why := model(parakeet.ID)
 	if m == nil {
 		stop(websocket.StatusPolicyViolation, why)
 		return
@@ -225,6 +251,8 @@ func live(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	last := ""
+	rec := record{Time: time.Now(), Model: id, Mode: "live"}
+	var heard []float32
 	for {
 		read, cancel := context.WithTimeout(ctx, 30*time.Second)
 		kind, msg, err := c.Read(read)
@@ -247,22 +275,32 @@ func live(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			text, err := stream.Feed(samples(msg))
+			piece := samples(msg)
+			heard = append(heard, piece...)
+			text, err := stream.Feed(piece)
 			if err != nil {
 				stop(websocket.StatusInternalError, err.Error())
 				return
 			}
-			if text = clean(text); text != "" && text != last {
+			if text = clean(text); id != dictateID && text != "" && text != last {
 				last = text
 				send(map[string]string{"type": "partial", "text": text})
 			}
 			continue
 		}
-		var control struct{ Type string }
+		var control struct {
+			Type string
+			hints
+		}
+		if json.Unmarshal(msg, &control) == nil && control.Type == "session.update" {
+			rec.hints = control.hints
+			continue
+		}
 		if json.Unmarshal(msg, &control) != nil || control.Type != "end" {
 			stop(websocket.StatusUnsupportedData, `expected {"type":"end"}`)
 			return
 		}
+		ended := time.Now()
 		final := ""
 		if stream != nil {
 			if final, err = stream.Finish(); err != nil {
@@ -270,7 +308,21 @@ func live(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		send(map[string]string{"type": "final", "text": clean(final)})
+		final = clean(final)
+		rec.Raw, rec.Seconds, rec.SpeechMS = final, float64(len(heard))/sampleRate, time.Since(ended).Milliseconds()
+		if id == dictateID && final != "" {
+			final, err = polish(ctx, final, rec.hints)
+			rec.CleanupMS = time.Since(ended).Milliseconds() - rec.SpeechMS
+		}
+		if rec.Text = final; err != nil {
+			rec.Error = err.Error()
+		}
+		keep(rec, heard)
+		if err != nil {
+			stop(websocket.StatusInternalError, err.Error())
+			return
+		}
+		send(map[string]string{"type": "final", "text": final})
 		c.Close(websocket.StatusNormalClosure, "")
 		return
 	}

@@ -45,6 +45,25 @@ WS   /v1/live?model=<id>      send binary 16 kHz mono PCM16 LE frames, then {"ty
 
 Finals drop fillers (um, uh, er, ah, hmm) and immediate repeats ("the the"), keeping the model's punctuation.
 
+## Dictate
+
+The model `dictate` (live and batch) is polished text, shaped after [Function's API](https://functionvoice.ai/docs/api):
+Parakeet's transcript, then a cleanup by a language model (`-cleanup-url`, an OpenAI chat completions endpoint, by
+default maitre's Fireworks route, and `-cleanup-model`). The cleanup fixes misheard terms, drops false starts, resolves
+self-corrections and punctuates; it never answers what was said. A failed cleanup fails the request. It reads:
+
+```text
+context       what the speaker was reading, such as the last reply in a chat; its last 8 KB count
+keyterms[]    names and terms to spell exactly as given
+              batch: multipart fields. live: {"type":"session.update","context":…,"keyterms":[…]} before {"type":"end"}
+GET, PUT /v1/vocabulary    saved terms, one a line, and known mishearings as "heard -> meant" (text/plain)
+GET, PUT /v1/style         a saved note on how to write (text/plain)
+```
+
+Live `dictate` sends no partials, only the final. Every dictation that had speech, on any model, is kept for
+`-keep-days` (30) in `~/.local/share/chinwag/dictations` as `<time>.wav` and `<time>.json` (the transcript, the
+returned text, the hints and timings): the clips a test set and a slower second opinion are made from.
+
 No API key required. Use `not-needed` if your client requires one. Tailnet and loopback only, no HTTP authentication.
 
 ## Check
