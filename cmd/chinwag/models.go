@@ -156,7 +156,7 @@ func catalog(liveOnly bool) []map[string]any {
 		}
 		out = append(out, map[string]any{"id": s.ID, "name": s.Name, "modes": modes, "state": state, "default": s.ID == parakeet.ID})
 		if s.ID == parakeet.ID {
-			out = append(out, map[string]any{"id": dictateID, "name": "Dictate · Parakeet, then cleanup", "modes": modes, "state": state, "default": false})
+			out = append(out, map[string]any{"id": dictateID, "name": "Sharky", "modes": modes, "state": state, "default": false})
 		}
 	}
 	return out
